@@ -80,6 +80,7 @@ class App:
         self.connecting = False
         self.scanning = False
         self.peers = []
+        self._quitting = False
 
         self.root = tk.Tk()
         self.root.title(APP_NAME)
@@ -411,6 +412,8 @@ class App:
                     self._update_peers_ui(self.peers)
                     self.set_status("已连接 %s (%s)" % (info.get("name", host), host), "#2ecc71")
                     self.viewers.append(ViewerWindow(self.root, conn, info, host, self._viewer_closed))
+                    # 连接后隐藏主窗口，任务栏仅保留远程控制窗口一个图标
+                    self.root.withdraw()
                 elif kind == "connected":
                     self.controlled_sessions.append(data)
                     self._update_banner()
@@ -436,6 +439,10 @@ class App:
         if v in self.viewers:
             self.viewers.remove(v)
         self.set_status("远程会话已结束")
+        if not self.viewers and not self._quitting:
+            self.root.deiconify()
+            self.root.lift()
+            self.peer_code.focus_set()
 
     # ---------------- 被控提示条 ----------------
     def _open_recv_dir(self):
@@ -477,6 +484,7 @@ class App:
         self.banner.geometry("+%d+0" % ((sw - w) // 2))
 
     def quit(self):
+        self._quitting = True
         for v in list(self.viewers):
             v.close()
         self.server.stop()

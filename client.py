@@ -569,6 +569,8 @@ class ViewerWindow:
             x, y = self.pending_move
             self.pending_move = None
             self._send({"t": "mm", "x": x, "y": y})
+        if self._drop_hook:
+            self._drop_hook.poll()
         if self._ft_dirty:
             self._ft_dirty = False
             self._refresh_ft_ui()

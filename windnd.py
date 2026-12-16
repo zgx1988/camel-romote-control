@@ -1,6 +1,7 @@
 """Windows 原生文件拖拽支持（挂接顶层窗口及子画布 HWND，兼容 PyInstaller 单文件）"""
 import ctypes
 from ctypes import wintypes
+import queue
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -50,11 +51,22 @@ except Exception:
 class DropHook:
     """将 Windows 文件拖拽挂接到 Tk 窗口及其画布子窗口，拖到画面任意位置都能触发 callback(paths)"""
 
-    def __init__(self, widget, callback, extra_widgets=()):
+    def __init__(self, widget, callback=None, extra_widgets=()):
         self.widget = widget
         self.callback = callback
+        self._queue = queue.Queue()
         self._hooks = {}  # hwnd -> (old_proc, new_proc_ref)
         self._install([widget] + list(extra_widgets))
+
+    def poll(self):
+        """在 Tk 主线程定时器中调用，安全取出拖入的文件列表并触发回调"""
+        while True:
+            try:
+                paths = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if self.callback and paths:
+                self.callback(paths)
 
     @property
     def hwnd(self):
@@ -105,10 +117,8 @@ class DropHook:
                 finally:
                     shell32.DragFinish(hdrop)
                 if paths:
-                    try:
-                        self.widget.after(0, lambda p=paths: self.callback(p))
-                    except Exception:
-                        pass
+                    # 绝不在 WNDPROC 内直接调用 widget.after，避免与 Tk mainloop 的 GIL 状态冲突
+                    self._queue.put(paths)
                 return 0
             rec = self._hooks.get(h)
             old_proc = rec[0] if rec else 0
