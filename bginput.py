@@ -209,7 +209,7 @@ class BgInput:
             _restore_foreground_focus(root, hwnd, fg_root, fg_focus)
 
     def send_text(self, ax: int, ay: int, text: str, enter: bool = True):
-        """向目标坐标处的输入框极速后台投递文本并回车，投递完立即归还主屏窗口焦点与 IME"""
+        """向目标坐标处的输入框后台投递文本并回车，等待 Electron/React 提交状态后再归还主屏焦点"""
         if not text:
             return
         hwnd, cx, cy = window_at(ax, ay)
@@ -222,14 +222,15 @@ class BgInput:
         fg_root, fg_focus = _get_foreground_focus()
         lp = _makelparam(cx, cy)
 
-        # 仅在极短的投递瞬间通知副屏窗口接收输入
+        # 通知副屏窗口接收输入并点击输入框
         if root and root != fg_root:
             user32.PostMessageW(root, WM_ACTIVATE, WA_ACTIVE, 0)
         user32.PostMessageW(hwnd, WM_MOUSEMOVE, 0, lp)
         user32.PostMessageW(hwnd, WM_SETFOCUS, 0, 0)
         user32.PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp)
         user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, lp)
-        time.sleep(0.015)
+        # 等待 Electron/Chromium 渲染进程完成焦点切换
+        time.sleep(0.06)
 
         raw = text.encode("utf-16-le")
         for i in range(0, len(raw), 2):
@@ -238,11 +239,17 @@ class BgInput:
                 user32.PostMessageW(hwnd, WM_CHAR, 0x0D, 1)
             else:
                 user32.PostMessageW(hwnd, WM_CHAR, code, 1)
-        if enter:
-            time.sleep(0.015)
-            user32.PostMessageW(hwnd, WM_KEYDOWN, 0x0D, _key_lparam(0x0D, True))
-            user32.PostMessageW(hwnd, WM_KEYUP, 0x0D, _key_lparam(0x0D, False))
 
-        # 投递完毕立刻把激活/焦点归还给主屏窗口，避免双 Codex 同进程抢键盘
-        time.sleep(0.01)
+        # 等待 React/ProseMirror 将所有 WM_CHAR 字符同步进编辑器状态，防止失焦回滚清空
+        time.sleep(max(0.08, min(0.3, len(text) * 0.004)))
+
+        if enter:
+            user32.PostMessageW(hwnd, WM_KEYDOWN, 0x0D, _key_lparam(0x0D, True))
+            user32.PostMessageW(hwnd, WM_CHAR, 0x0D, 1)
+            user32.PostMessageW(hwnd, WM_KEYUP, 0x0D, _key_lparam(0x0D, False))
+            time.sleep(0.12)
+        else:
+            time.sleep(0.05)
+
+        # 确认提交完毕后再归还主屏焦点
         _restore_foreground_focus(root, hwnd, fg_root, fg_focus)

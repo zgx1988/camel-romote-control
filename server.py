@@ -181,7 +181,12 @@ class Session:
             ax, ay = self._abs(m["x"], m["y"]) if "x" in m else (self._coop_pos or self._abs(0.5, 0.5))
             self._coop_pos = (ax, ay)
             self.vcursor.move(int(round(ax)), int(round(ay)))
-            self.bg.send_text(int(round(ax)), int(round(ay)), text, enter=bool(m.get("enter", True)))
+            enter = bool(m.get("enter", True))
+            threading.Thread(
+                target=self.bg.send_text,
+                args=(int(round(ax)), int(round(ay)), text, enter),
+                daemon=True,
+            ).start()
         elif t == "bye":
             self.running = False
             self.conn.close()
