@@ -12,7 +12,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
-APP_NAME = "局域网远程控制"
+APP_NAME = "IAT互联"
 CONF_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "LanRemote")
 CONF_FILE = os.path.join(CONF_DIR, "config.json")
 os.makedirs(CONF_DIR, exist_ok=True)

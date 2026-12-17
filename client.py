@@ -220,7 +220,7 @@ class ViewerWindow:
 
         name = info.get("name", host)
         self.top = tk.Toplevel(root)
-        self.top.title("远程控制 - %s (%s)  [可直接拖拽文件到窗口传输]" % (name, host))
+        self.top.title("IAT互联 - %s (%s)  [可直接拖拽文件到窗口传输]" % (name, host))
         self.top.protocol("WM_DELETE_WINDOW", self.close)
         self.top.configure(bg="black")
 
@@ -367,7 +367,7 @@ class ViewerWindow:
             if not self._coop_visible:
                 self.coop_bar.pack(fill="x", side="bottom")
                 self._coop_visible = True
-            self.stat_var.set("已开启协同：移动只显蓝色虚拟光标，点击/发送后自动归位")
+            self.stat_var.set("已开启纯后台协同：全程不碰对方物理鼠标与主屏焦点")
         else:
             if self._coop_visible:
                 self.coop_bar.pack_forget()
@@ -523,7 +523,7 @@ class ViewerWindow:
             self.pressed_keys.add(vk)
         else:
             self.pressed_keys.discard(vk)
-        self._send({"t": "key", "vk": vk, "d": 1 if down else 0})
+        self._send({"t": "c_key" if self.coop_mode else "key", "vk": vk, "d": 1 if down else 0})
 
     def _toggle_audio(self):
         self.audio_on = not self.audio_on
@@ -741,7 +741,7 @@ class ViewerWindow:
         vk = self._vk(e)
         if vk:
             self.pressed_keys.add(vk)
-            self._send({"t": "key", "vk": vk, "d": 1})
+            self._send({"t": "c_key" if self.coop_mode else "key", "vk": vk, "d": 1})
         return "break"
 
     def _on_key_up(self, e):
@@ -750,7 +750,7 @@ class ViewerWindow:
         vk = self._vk(e)
         if vk:
             self.pressed_keys.discard(vk)
-            self._send({"t": "key", "vk": vk, "d": 0})
+            self._send({"t": "c_key" if self.coop_mode else "key", "vk": vk, "d": 0})
         return "break"
 
     def _release_all(self, _=None):
