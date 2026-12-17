@@ -14,6 +14,7 @@ from PIL import Image
 import winput
 from audio import AudioSender
 from filetransfer import FileTransferManager, default_save_dir
+from overlay import VirtualCursor
 from protocol import (Conn, HOSTNAME, MAGIC, MSG_AUDIO, MSG_FILE, MSG_FRAME, MSG_JSON,
                       TCP_PORT, UDP_PORT, bind_unicast_if, code_tag, lan_interfaces,
                       make_mac, pack_audio, pack_frame, unpack_file_chunk)
@@ -69,6 +70,9 @@ class Session:
         self.scale = 1.0
         self.force_full = True
         self.mon_rect = (0, 0, 1920, 1080)
+        self.vcursor = VirtualCursor()
+        self._coop_saved = None
+        self._coop_pos = None
         self.audio = AudioSender(self._send_audio)
         self.ft = FileTransferManager(
             conn, save_dir=default_save_dir(),
@@ -101,6 +105,7 @@ class Session:
         if not self.running:
             return
         self.running = False
+        self.vcursor.stop()
         self.audio.stop()
         self.ft.stop()
         try:
@@ -150,6 +155,64 @@ class Session:
             self.force_full = True
         elif t == "clip":
             self.server.emit("clipboard", str(m.get("text", "")))
+        elif t == "coop":
+            if not m.get("on"):
+                self.vcursor.hide()
+                self._coop_saved = None
+        elif t == "c_mm":
+            ax, ay = self._abs(m["x"], m["y"])
+            self._coop_pos = (ax, ay)
+            self.vcursor.move(int(round(ax)), int(round(ay)))
+        elif t == "c_mb":
+            ax, ay = self._abs(m["x"], m["y"]) if "x" in m else (self._coop_pos or self._abs(0.5, 0.5))
+            self._coop_pos = (ax, ay)
+            self.vcursor.move(int(round(ax)), int(round(ay)))
+            btn, down = int(m["b"]), bool(m["d"])
+            if down:
+                if self._coop_saved is None:
+                    self._coop_saved = (winput.get_cursor_pos(), winput.get_foreground())
+                winput.move_abs(ax, ay)
+                winput.mouse_button(btn, True)
+            else:
+                winput.move_abs(ax, ay)
+                winput.mouse_button(btn, False)
+                if self._coop_saved is not None:
+                    pos, fg = self._coop_saved
+                    self._coop_saved = None
+                    if pos:
+                        winput.move_abs(*pos)
+                    if fg:
+                        winput.set_foreground(fg)
+        elif t == "c_wh":
+            pos = winput.get_cursor_pos()
+            ax, ay = self._abs(m["x"], m["y"]) if "x" in m else (self._coop_pos or self._abs(0.5, 0.5))
+            winput.move_abs(ax, ay)
+            winput.wheel(int(m["d"]), bool(m.get("h")))
+            if pos:
+                winput.move_abs(*pos)
+        elif t == "c_send":
+            text = str(m.get("text", ""))
+            if not text:
+                return
+            pos = winput.get_cursor_pos()
+            fg = winput.get_foreground()
+            ax, ay = self._abs(m["x"], m["y"]) if "x" in m else (self._coop_pos or self._abs(0.5, 0.5))
+            self._coop_pos = (ax, ay)
+            self.vcursor.move(int(round(ax)), int(round(ay)))
+            if winput.set_clipboard_text(text):
+                winput.move_abs(ax, ay)
+                winput.mouse_button(1, True)
+                winput.mouse_button(1, False)
+                time.sleep(0.025)
+                winput.key_combo([0x11, 0x56])  # Ctrl+V
+                if m.get("enter", True):
+                    time.sleep(0.02)
+                    winput.key_combo([0x0D])    # Enter
+                time.sleep(0.025)
+            if pos:
+                winput.move_abs(*pos)
+            if fg:
+                winput.set_foreground(fg)
         elif t == "bye":
             self.running = False
             self.conn.close()

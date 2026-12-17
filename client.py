@@ -196,6 +196,10 @@ class ViewerWindow:
         self._rescale_job = None
         self._ft_dirty = False
         self._ft_visible = False
+        self._coop_visible = False
+        self.coop_mode = False
+        self.last_norm_pos = (0.5, 0.5)
+        self._coop_target_pos = None
         self._drop_hook = None
         self._key_hook = None
         self.grab_keys = True
@@ -227,6 +231,7 @@ class ViewerWindow:
         self.canvas.create_text(20, 20, anchor="nw", fill="#888",
                                 text="正在接收画面...（提示：直接将文件或文件夹拖到此窗口即可传输）",
                                 tags="hint")
+        self._build_coop_bar()
         self._build_file_panel()
 
         # 初始窗口大小：按远端分辨率适配本机屏幕 85%
@@ -305,6 +310,13 @@ class ViewerWindow:
         )
         self.grab_btn.pack(side="left", padx=2)
 
+        self.coop_btn = tk.Button(
+            bar, text="协同不抢鼠标: 关",
+            command=self._toggle_coop,
+            **dict(st, bg="#555555")
+        )
+        self.coop_btn.pack(side="left", padx=2)
+
         self.ft_btn = tk.Button(bar, text="传文件", command=self._toggle_file_panel,
                                 **dict(st, bg="#2962ff", activebackground="#448aff"))
         self.ft_btn.pack(side="left", padx=2)
@@ -314,6 +326,68 @@ class ViewerWindow:
         tk.Button(bar, text="全屏", command=self.toggle_fullscreen, **st).pack(side="right", padx=2)
         self.stat_var = tk.StringVar(value="")
         tk.Label(bar, textvariable=self.stat_var, bg="#2b2b2b", fg="#8fbc8f").pack(side="right", padx=8)
+
+    def _build_coop_bar(self):
+        self.coop_bar = tk.Frame(self.top, bg="#1f3a52")
+        tk.Label(self.coop_bar, text="协同发送(不抢焦点):", bg="#1f3a52", fg="#e6f2ff",
+                 font=("Microsoft YaHei UI", 9, "bold")).pack(side="left", padx=(8, 4), pady=5)
+        self.coop_entry = tk.Entry(self.coop_bar, font=("Microsoft YaHei UI", 10), bg="#2b2d31",
+                                   fg="white", insertbackground="white", relief="flat")
+        self.coop_entry.pack(side="left", fill="x", expand=True, padx=4, pady=5, ipady=3)
+        self.coop_entry.bind("<Return>", lambda e: self._send_coop_msg())
+        self.coop_entry.bind("<FocusIn>", self._on_coop_entry_focus_in)
+        self.coop_entry.bind("<FocusOut>", self._on_coop_entry_focus_out)
+
+        self.coop_enter_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(self.coop_bar, text="自动回车", variable=self.coop_enter_var,
+                       bg="#1f3a52", fg="#e6f2ff", selectcolor="#2b2d31",
+                       activebackground="#1f3a52", activeforeground="#e6f2ff",
+                       takefocus=0, font=("Microsoft YaHei UI", 9)).pack(side="left", padx=4)
+        tk.Button(self.coop_bar, text="发送到光标处", command=self._send_coop_msg,
+                  bg="#3d8bfd", fg="white", activebackground="#5aa0ff", activeforeground="white",
+                  relief="flat", bd=0, padx=10, pady=3, takefocus=0,
+                  font=("Microsoft YaHei UI", 9, "bold")).pack(side="left", padx=(2, 8), pady=5)
+
+    def _on_coop_entry_focus_in(self, _=None):
+        if self._key_hook:
+            self._key_hook.enabled = False
+
+    def _on_coop_entry_focus_out(self, _=None):
+        if self._key_hook and self.grab_keys:
+            self._key_hook.enabled = True
+
+    def _toggle_coop(self):
+        self.coop_mode = not self.coop_mode
+        self._send({"t": "coop", "on": 1 if self.coop_mode else 0})
+        self.coop_btn.configure(
+            text="协同不抢鼠标: 开" if self.coop_mode else "协同不抢鼠标: 关",
+            bg="#0288d1" if self.coop_mode else "#555555"
+        )
+        if self.coop_mode:
+            if not self._coop_visible:
+                self.coop_bar.pack(fill="x", side="bottom")
+                self._coop_visible = True
+            self.stat_var.set("已开启协同：移动只显蓝色虚拟光标，点击/发送后自动归位")
+        else:
+            if self._coop_visible:
+                self.coop_bar.pack_forget()
+                self._coop_visible = False
+            self.canvas.focus_set()
+
+    def _send_coop_msg(self):
+        text = self.coop_entry.get()
+        if not text:
+            return
+        tx, ty = self._coop_target_pos or self.last_norm_pos
+        self.coop_entry.delete(0, "end")
+        self._send({
+            "t": "c_send",
+            "text": text,
+            "enter": 1 if self.coop_enter_var.get() else 0,
+            "x": tx,
+            "y": ty,
+        })
+        self.stat_var.set("已协同发送文本到目标输入框")
 
     def _build_file_panel(self):
         self.ft_panel = tk.Frame(self.top, bg="#232528", height=180)
@@ -568,7 +642,8 @@ class ViewerWindow:
         if self.pending_move is not None:
             x, y = self.pending_move
             self.pending_move = None
-            self._send({"t": "mm", "x": x, "y": y})
+            self.last_norm_pos = (x, y)
+            self._send({"t": "c_mm" if self.coop_mode else "mm", "x": x, "y": y})
         if self._drop_hook:
             self._drop_hook.poll()
         if self._ft_dirty:
@@ -608,7 +683,7 @@ class ViewerWindow:
         c.bind("<KeyPress>", self._on_key_down)
         c.bind("<KeyRelease>", self._on_key_up)
         c.bind("<FocusOut>", self._release_all)
-        c.bind("<Enter>", lambda e: c.focus_set())
+        c.bind("<Enter>", lambda e: None if (self.coop_mode and self.top.focus_get() is self.coop_entry) else c.focus_set())
 
     def _norm(self, ex, ey):
         if not self.geom:
@@ -629,8 +704,11 @@ class ViewerWindow:
         if not p:
             return "break"
         self.pending_move = None
+        self.last_norm_pos = p
+        if self.coop_mode:
+            self._coop_target_pos = p
         self.pressed_btns.add(e.num)
-        self._send({"t": "mb", "b": e.num, "d": 1, "x": p[0], "y": p[1]})
+        self._send({"t": "c_mb" if self.coop_mode else "mb", "b": e.num, "d": 1, "x": p[0], "y": p[1]})
         return "break"
 
     def _on_release(self, e):
@@ -638,12 +716,19 @@ class ViewerWindow:
         if not p:
             return "break"
         self.pending_move = None
+        self.last_norm_pos = p
+        if self.coop_mode:
+            self._coop_target_pos = p
         self.pressed_btns.discard(e.num)
-        self._send({"t": "mb", "b": e.num, "d": 0, "x": p[0], "y": p[1]})
+        self._send({"t": "c_mb" if self.coop_mode else "mb", "b": e.num, "d": 0, "x": p[0], "y": p[1]})
         return "break"
 
     def _on_wheel(self, e, horizontal=False):
-        self._send({"t": "wh", "d": e.delta, "h": 1 if horizontal else 0})
+        p = self._norm(e.x, e.y) or self.last_norm_pos
+        if self.coop_mode:
+            self._send({"t": "c_wh", "d": e.delta, "h": 1 if horizontal else 0, "x": p[0], "y": p[1]})
+        else:
+            self._send({"t": "wh", "d": e.delta, "h": 1 if horizontal else 0})
         return "break"
 
     @staticmethod

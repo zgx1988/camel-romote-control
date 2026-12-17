@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -125,3 +126,97 @@ def key_combo(vks):
         key(vk, True)
     for vk in reversed(vks):
         key(vk, False)
+
+
+# ---------------- 协同模式辅助（保存/恢复鼠标位置、窗口焦点、写入剪贴板） ----------------
+user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+user32.GetCursorPos.restype = wintypes.BOOL
+user32.GetForegroundWindow.argtypes = ()
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
+user32.AttachThreadInput.restype = wintypes.BOOL
+user32.OpenClipboard.argtypes = (wintypes.HWND,)
+user32.OpenClipboard.restype = wintypes.BOOL
+user32.EmptyClipboard.argtypes = ()
+user32.EmptyClipboard.restype = wintypes.BOOL
+user32.SetClipboardData.argtypes = (wintypes.UINT, wintypes.HANDLE)
+user32.SetClipboardData.restype = wintypes.HANDLE
+user32.CloseClipboard.argtypes = ()
+user32.CloseClipboard.restype = wintypes.BOOL
+
+kernel32.GetCurrentThreadId.argtypes = ()
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+kernel32.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+kernel32.GlobalLock.argtypes = (wintypes.HGLOBAL,)
+kernel32.GlobalLock.restype = ctypes.c_void_p
+kernel32.GlobalUnlock.argtypes = (wintypes.HGLOBAL,)
+kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+
+def get_cursor_pos():
+    pt = wintypes.POINT()
+    if user32.GetCursorPos(ctypes.byref(pt)):
+        return int(pt.x), int(pt.y)
+    return None
+
+
+def get_foreground():
+    return user32.GetForegroundWindow()
+
+
+def set_foreground(hwnd):
+    if not hwnd:
+        return False
+    cur = user32.GetForegroundWindow()
+    if cur == hwnd:
+        return True
+    cur_tid = user32.GetWindowThreadProcessId(cur, None) if cur else 0
+    tgt_tid = user32.GetWindowThreadProcessId(hwnd, None)
+    my_tid = kernel32.GetCurrentThreadId()
+    attached_cur = False
+    attached_tgt = False
+    try:
+        if cur_tid and cur_tid != my_tid:
+            attached_cur = bool(user32.AttachThreadInput(my_tid, cur_tid, True))
+        if tgt_tid and tgt_tid != my_tid:
+            attached_tgt = bool(user32.AttachThreadInput(my_tid, tgt_tid, True))
+        return bool(user32.SetForegroundWindow(hwnd))
+    finally:
+        if attached_tgt:
+            user32.AttachThreadInput(my_tid, tgt_tid, False)
+        if attached_cur:
+            user32.AttachThreadInput(my_tid, cur_tid, False)
+
+
+def set_clipboard_text(text: str) -> bool:
+    if text is None:
+        return False
+    data = (str(text) + "\0").encode("utf-16-le")
+    for _ in range(5):
+        if user32.OpenClipboard(None):
+            try:
+                user32.EmptyClipboard()
+                h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+                if not h:
+                    return False
+                ptr = kernel32.GlobalLock(h)
+                if not ptr:
+                    return False
+                try:
+                    ctypes.memmove(ptr, data, len(data))
+                finally:
+                    kernel32.GlobalUnlock(h)
+                user32.SetClipboardData(CF_UNICODETEXT, h)
+                return True
+            finally:
+                user32.CloseClipboard()
+        ctypes.windll.kernel32.Sleep(5)
+    return False
